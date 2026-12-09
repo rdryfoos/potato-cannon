@@ -6,7 +6,15 @@ import { getDatabase } from "./db.js";
 // Types
 // =============================================================================
 
-export type RalphFeedbackStatus = "running" | "approved" | "rejected" | "max_attempts";
+// "no_verdict": the loop's last worker ran and docked nothing, so the loop ended with no
+// answer rather than with a rejection. The column is plain TEXT with no constraint, so
+// this needs no migration.
+export type RalphFeedbackStatus =
+  | "running"
+  | "approved"
+  | "rejected"
+  | "max_attempts"
+  | "no_verdict";
 
 export interface RalphFeedback {
   id: string;

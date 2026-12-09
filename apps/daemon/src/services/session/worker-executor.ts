@@ -499,7 +499,9 @@ export async function handleAgentCompletion(
   projectPath: string,
   exitCode: number,
   agentId: string,
-  verdict: { approved: boolean; feedback?: string },
+  // null is what a reviewer that never docked a verdict leaves behind. See
+  // loops/ralph-loop.ts handleAgentCompletion for what the loop does with it.
+  verdict: { approved: boolean; feedback?: string } | null,
   callbacks: ExecutorCallbacks,
   // Injectable for the same reason getCurrentPhase is: the decisions this function
   // makes before it touches the database are the ones worth asserting on, and reaching
@@ -580,7 +582,7 @@ export async function handleAgentCompletion(
 
   await logToDaemon(projectId, ticketId, `Agent ${agentId} completed`, {
     exitCode,
-    verdict: verdict.approved ? "APPROVED" : "REVISION_NEEDED",
+    verdict: verdict ? (verdict.approved ? "APPROVED" : "REVISION_NEEDED") : "NO VERDICT",
   });
 
   // Handle based on where we are in the worker tree
@@ -610,7 +612,7 @@ async function processAgentCompletion(
   phaseConfig: Phase,
   state: OrchestrationState,
   exitCode: number,
-  verdict: { approved: boolean; feedback?: string },
+  verdict: { approved: boolean; feedback?: string } | null,
   callbacks: ExecutorCallbacks
 ): Promise<OrchestrationState | null> {
   if (!state.activeWorker) {
@@ -676,7 +678,7 @@ async function processNestedCompletion(
   worker: Worker,
   workerState: WorkerState,
   exitCode: number,
-  verdict: { approved: boolean; feedback?: string },
+  verdict: { approved: boolean; feedback?: string } | null,
   callbacks: ExecutorCallbacks,
   taskId: string | null = null
 ): Promise<NestedCompletionResult> {
@@ -731,8 +733,8 @@ async function processNestedCompletion(
       if (feedback) {
         addRalphIteration(feedback.id, {
           iteration: ralphState.iteration,
-          approved: verdict.approved,
-          feedback: verdict.feedback,
+          approved: verdict?.approved ?? false,
+          feedback: verdict ? verdict.feedback : "no verdict was docked for this iteration",
           reviewer: reviewerAgent.id,
         });
       }
@@ -744,6 +746,23 @@ async function processNestedCompletion(
         updateRalphFeedbackStatus(feedback.id, "max_attempts");
       }
       await callbacks.onTicketBlocked(projectId, ticketId, `Ralph loop "${worker.id}" exceeded max attempts`);
+      return { newState: null, loopComplete: false, blocked: true };
+    }
+
+    // The reviewer ran and docked nothing. The loop does not iterate on that: a reviewer
+    // that could not post a verdict will not post one on the next attempt, and spending
+    // the attempts to arrive at the same place only hides the reason. The card blocks
+    // where it stands, with the loop named.
+    if (result.status === "noVerdict") {
+      const feedback = getRalphFeedbackForLoop(ticketId, phase, worker.id, taskId || undefined);
+      if (feedback) {
+        updateRalphFeedbackStatus(feedback.id, "no_verdict");
+      }
+      await callbacks.onTicketBlocked(
+        projectId,
+        ticketId,
+        `Ralph loop "${worker.id}" ended without a verdict`
+      );
       return { newState: null, loopComplete: false, blocked: true };
     }
 
