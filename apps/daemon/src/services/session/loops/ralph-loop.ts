@@ -5,7 +5,7 @@ import type { RalphLoopState, WorkerState } from "../../../types/orchestration.t
 import { createRalphLoopState } from "../worker-state.js";
 
 export interface RalphLoopResult {
-  status: "continue" | "approved" | "maxAttempts";
+  status: "continue" | "approved" | "maxAttempts" | "noVerdict";
   nextWorkerIndex?: number;
   nextIteration?: number;
 }
@@ -33,12 +33,19 @@ export function getCurrentWorker(
 /**
  * Handle agent completion within ralph loop
  * Returns next action based on ralph_loop_dock verdict
+ *
+ * A null verdict means the reviewer never docked one. That is not an approval and it is
+ * not a rejection: it is the absence of the answer the loop exists to collect, and it
+ * ends the loop in "noVerdict" so the card blocks where it stands. It used to arrive here
+ * as { approved: exitCode === 0 }, which read the claude process's own exit code in place
+ * of a verdict, so a reviewer that ran a red check, said so in prose and exited normally
+ * passed the card.
  */
 export function handleAgentCompletion(
   worker: RalphLoopWorker,
   state: RalphLoopState,
   exitCode: number,
-  verdict: { approved: boolean; feedback?: string }
+  verdict: { approved: boolean; feedback?: string } | null
 ): { nextState: RalphLoopState; result: RalphLoopResult } {
   // Agent failed
   if (exitCode !== 0) {
@@ -70,6 +77,14 @@ export function handleAgentCompletion(
         activeWorker: null,
       },
       result: { status: "continue", nextWorkerIndex },
+    };
+  }
+
+  // All workers completed for this iteration - a verdict is owed
+  if (!verdict) {
+    return {
+      nextState: state,
+      result: { status: "noVerdict" },
     };
   }
 

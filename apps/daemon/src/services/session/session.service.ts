@@ -573,7 +573,12 @@ export class SessionService {
           projectPath,
           exitCode,
           agentType,
-          getPendingVerdict(projectId, ticketId) ?? { approved: exitCode === 0 },
+          // No fallback. This read `?? { approved: exitCode === 0 }` until 2026-12-08,
+          // which handed the loop the claude process's exit code in place of a verdict
+          // nobody docked: a Gate runner that ran a red gate, reported it in prose and
+          // exited normally exited 0, and the card passed. null travels instead, and
+          // loops/ralph-loop.ts blocks the card on it.
+          getPendingVerdict(projectId, ticketId),
           this.getExecutorCallbacks()
         ).catch((err) =>
           console.error(
