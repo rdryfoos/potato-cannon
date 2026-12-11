@@ -7,14 +7,17 @@ import { getDatabase } from "./db.js";
 // =============================================================================
 
 // "no_verdict": the loop's last worker ran and docked nothing, so the loop ended with no
-// answer rather than with a rejection. The column is plain TEXT with no constraint, so
-// this needs no migration.
+// answer rather than with a rejection. "empty_branch": the loop approved, and the card's
+// branch held no commits beyond its base, so the approval did not stand
+// (services/session/empty-branch.ts). The column is plain TEXT with no constraint, so
+// neither needs a migration.
 export type RalphFeedbackStatus =
   | "running"
   | "approved"
   | "rejected"
   | "max_attempts"
-  | "no_verdict";
+  | "no_verdict"
+  | "empty_branch";
 
 export interface RalphFeedback {
   id: string;
