@@ -1,6 +1,7 @@
 import { countTicketsInPhase, getTicket, updateTicket } from "../../stores/ticket.store.js";
 import { getProjectById } from "../../stores/project.store.js";
 import { getDatabase } from "../../stores/db.js";
+import type Database from "better-sqlite3";
 import { eventBus } from "../../utils/event-bus.js";
 import { getPhaseConfig } from "./phase-config.js";
 import type { SessionService } from "./index.js";
@@ -35,6 +36,30 @@ export function getWipStatus(
   };
 }
 
+/**
+ * The queued card the drain may move into a phase that has room, or null.
+ *
+ * Oldest first, as before, and never a blocked one (blocked-holds.ts): a card blocked
+ * while it waited in the queue stays queued until it is unblocked, and it does not hold
+ * up the cards behind it, which is why it is filtered here rather than refused after
+ * being picked.
+ */
+export function nextQueuedTicketId(
+  db: Database.Database,
+  projectId: string,
+  phase: string
+): string | null {
+  const rows = db
+    .prepare(
+      `SELECT id FROM tickets
+       WHERE project_id = ? AND pending_phase = ? AND archived = 0 AND blocked = 0
+       ORDER BY updated_at ASC
+       LIMIT 1`
+    )
+    .all(projectId, phase) as { id: string }[];
+  return rows.length === 0 ? null : rows[0].id;
+}
+
 export function setupWipDrainListener(sessionService: SessionService): void {
   eventBus.on(
     "ticket:moved",
@@ -50,22 +75,12 @@ export function setupWipDrainListener(sessionService: SessionService): void {
       const limit = project?.wipLimits?.[departedPhase];
       if (!limit) return;
 
-      const db = getDatabase();
-      const pendingRows = db
-        .prepare(
-          `SELECT id FROM tickets
-           WHERE project_id = ? AND pending_phase = ? AND archived = 0
-           ORDER BY updated_at ASC
-           LIMIT 1`
-        )
-        .all(projectId, departedPhase) as { id: string }[];
-
-      if (pendingRows.length === 0) return;
+      const pendingTicketId = nextQueuedTicketId(getDatabase(), projectId, departedPhase);
+      if (!pendingTicketId) return;
 
       const currentCount = countTicketsInPhase(projectId, departedPhase);
       if (currentCount >= limit) return;
 
-      const pendingTicketId = pendingRows[0].id;
       const pendingTicket = getTicket(projectId, pendingTicketId);
       const oldPhase = pendingTicket.phase;
 
