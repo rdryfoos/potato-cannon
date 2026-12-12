@@ -62,6 +62,7 @@ import { buildBrainstormPrompt, buildEpicChatPrompt, buildAgentPrompt } from "./
 import { tryLoadAgentDefinition } from "./agent-loader.js";
 import { resolveModel } from "./model-resolver.js";
 import { logToDaemon, savePrompt } from "./ticket-logger.js";
+import { isHeldByBlock } from "./blocked-holds.js";
 import {
   startPhase,
   handleAgentCompletion,
@@ -1499,6 +1500,22 @@ export class SessionService {
       console.log(
         `[handlePhaseTransition] ${ticketId} left ${completedPhase} by hand and is in ` +
           `${beforeTransition.phase}; not advancing it`
+      );
+      return;
+    }
+
+    // Third: a blocked card stays where it was blocked. The worker that set the flag
+    // exits 0 as its instructions say, and until 2026-12-11 that exit walked the card
+    // on to the next phase as if nothing had been said (blocked-holds.ts).
+    if (isHeldByBlock(beforeTransition)) {
+      console.log(
+        `[handlePhaseTransition] ${ticketId} is blocked in ${completedPhase}; ` +
+          `it stays there until it is unblocked`
+      );
+      await logToDaemon(
+        projectId,
+        ticketId,
+        `Not advanced out of ${completedPhase}: the card is blocked`
       );
       return;
     }
