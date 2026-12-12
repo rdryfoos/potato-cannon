@@ -48,6 +48,7 @@ import { readQuestion, clearQuestion } from "../../stores/chat.store.js";
 import type { PendingQuestion } from "../../stores/chat.store.js";
 import { updateTaskStatus } from "../../stores/task.store.js";
 import { logToDaemon } from "./ticket-logger.js";
+import { cardCommitCount, emptyBranchRefusal, type EmptyBranchCheck } from "./empty-branch.js";
 import {
   createRalphFeedback,
   addRalphIteration,
@@ -511,6 +512,7 @@ export async function handleAgentCompletion(
     readQuestion?: typeof readQuestion;
     getPhaseConfig?: typeof getPhaseConfig;
     isPhaseAutomated?: typeof isPhaseAutomated;
+    countCardCommits?: typeof cardCommitCount;
   } = {}
 ): Promise<void> {
   // Before anything else, including any read of phase config or worker state:
@@ -595,7 +597,12 @@ export async function handleAgentCompletion(
     state,
     exitCode,
     verdict,
-    callbacks
+    callbacks,
+    {
+      projectPath,
+      requiresWorktree: Boolean(phaseConfig.requiresWorktree),
+      count: deps.countCardCommits ?? cardCommitCount,
+    }
   );
 
   if (newState) {
@@ -613,7 +620,8 @@ async function processAgentCompletion(
   state: OrchestrationState,
   exitCode: number,
   verdict: { approved: boolean; feedback?: string } | null,
-  callbacks: ExecutorCallbacks
+  callbacks: ExecutorCallbacks,
+  emptyBranch: EmptyBranchCheck | null = null
 ): Promise<OrchestrationState | null> {
   if (!state.activeWorker) {
     // Top-level agent completed
@@ -643,7 +651,8 @@ async function processAgentCompletion(
     exitCode,
     verdict,
     callbacks,
-    taskId
+    taskId,
+    emptyBranch
   );
 
   if (result.blocked) {
@@ -680,7 +689,10 @@ async function processNestedCompletion(
   exitCode: number,
   verdict: { approved: boolean; feedback?: string } | null,
   callbacks: ExecutorCallbacks,
-  taskId: string | null = null
+  taskId: string | null = null,
+  // What an approval asks before it stands (empty-branch.ts). Carried down from where
+  // the phase's config is known; null asks nothing.
+  emptyBranch: EmptyBranchCheck | null = null
 ): Promise<NestedCompletionResult> {
   if (workerState.type === "agent") {
     // This shouldn't happen at this level
@@ -701,7 +713,8 @@ async function processNestedCompletion(
         exitCode,
         verdict,
         callbacks,
-        taskId
+        taskId,
+        emptyBranch
       );
 
       if (nestedResult.blocked) {
@@ -768,6 +781,23 @@ async function processNestedCompletion(
 
     if (result.status === "approved") {
       const feedback = getRalphFeedbackForLoop(ticketId, phase, worker.id, taskId || undefined);
+
+      // An approval of no work does not stand. Counted, not judged: a phase that works
+      // in a worktree, and a branch with exactly zero commits beyond the base it was cut
+      // from. The card blocks where it stands, with the loop and the base named.
+      const empty = emptyBranchRefusal(emptyBranch, ticketId);
+      if (empty) {
+        if (feedback) {
+          updateRalphFeedbackStatus(feedback.id, "empty_branch");
+        }
+        await callbacks.onTicketBlocked(
+          projectId,
+          ticketId,
+          `Ralph loop "${worker.id}" approved a branch with no commits beyond ${empty.base}`
+        );
+        return { newState: null, loopComplete: false, blocked: true };
+      }
+
       if (feedback) {
         updateRalphFeedbackStatus(feedback.id, "approved");
       }
@@ -797,7 +827,8 @@ async function processNestedCompletion(
           exitCode,
           verdict,
           callbacks,
-          taskState.currentTaskId
+          taskState.currentTaskId,
+          emptyBranch
         );
 
         if (nestedResult.blocked) {
