@@ -44,3 +44,30 @@ export function splitStoryAndRecord(description?: string | null): StoryAndRecord
   // Leading and trailing blank lines are an artefact of taking lines out of the middle.
   return { story: story.join('\n').replace(/^\s*\n+/, '').replace(/\n+\s*$/, ''), record }
 }
+
+export interface PullRequestLink {
+  url: string
+  /** "PR #106" when the address names a pull number, "Pull request" when it does not. */
+  label: string
+}
+
+/**
+ * The card's pull request, from the `pr:` line Build writes, as something to click.
+ *
+ * Only an http or https address becomes a link, so nothing a worker writes on the line
+ * can turn into another scheme. A bare `#106` names no repository and stays text in the
+ * record.
+ */
+export function pullRequestLink(record: CardLine[]): PullRequestLink | null {
+  const line = record.find((l) => l.name === 'pr')
+  if (!line) return null
+  let url: URL
+  try {
+    url = new URL(line.value)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  const number = /\/pull\/(\d+)(?:\/|$)/.exec(url.pathname)?.[1]
+  return { url: line.value, label: number ? `PR #${number}` : 'Pull request' }
+}

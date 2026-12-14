@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback, useRef } from 'react'
 import { useAppStore } from '@/stores/appStore'
-import { splitStoryAndRecord } from '@/lib/card-record'
+import { splitStoryAndRecord, pullRequestLink } from '@/lib/card-record'
+import { Linkify } from '@/components/ui/linkify'
 import { latestRefusal } from '@/lib/latest-refusal'
 import { absoluteTime } from '@/lib/utils'
 import { renderMarkdown } from '@/lib/markdown'
@@ -15,7 +16,8 @@ import {
   Loader2,
   Clock,
   ArrowRight,
-  Terminal
+  Terminal,
+  GitPullRequest
 } from 'lucide-react'
 import {
   useUpdateTicket,
@@ -173,6 +175,9 @@ export function DetailsTab({ projectId, ticketId, description, history }: Detail
   // Two things in one field: what a person wrote, and the named lines a worker or a
   // hook put there. See lib/card-record.ts.
   const { story, record } = useMemo(() => splitStoryAndRecord(description), [description])
+  // The card's pull request, above the story. It stays in the record too; this is the
+  // one record line a reviewer opens a card for, so it is not left behind the fold.
+  const prLink = useMemo(() => pullRequestLink(record), [record])
 
   // The latest history row, and only if it is a refusal. A refusal the card has since
   // moved past is history rather than news.
@@ -185,6 +190,11 @@ export function DetailsTab({ projectId, ticketId, description, history }: Detail
 
   const updateTicket = useUpdateTicket()
   const { data: artifacts } = useTicketArtifacts(projectId, ticketId)
+  // Build's notes for the reviewer, when Build attached them. One file per name, and the
+  // Cannon keeps its versions, so the newest is what the viewer opens.
+  const reviewNotes = useMemo(
+    () => artifacts?.find((a) => a.filename === 'review-notes.md' && a.phase === 'Build') ?? null,
+    [artifacts])
   const { data: allSessions } = useSessions()
   const { data: projects } = useProjects()
   const { data: sessionLog, isLoading: logLoading } = useSessionLog(selectedSessionId)
@@ -340,6 +350,35 @@ export function DetailsTab({ projectId, ticketId, description, history }: Detail
         </div>
       )}
 
+      {/* The pull request and Build's notes, the two things a reviewer opens a card for. */}
+      {(prLink || reviewNotes) && (
+        <div data-testid="details-links" className="flex flex-wrap items-center gap-3 text-sm">
+          {prLink && (
+            <a
+              data-testid="details-pr-link"
+              href={prLink.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-accent hover:underline"
+            >
+              <GitPullRequest className="h-4 w-4" />
+              {prLink.label}
+            </a>
+          )}
+          {reviewNotes && (
+            <button
+              type="button"
+              data-testid="details-review-notes"
+              onClick={() => setSelectedArtifact(reviewNotes)}
+              className="inline-flex items-center gap-1.5 text-accent hover:underline"
+            >
+              <FileText className="h-4 w-4" />
+              Review notes
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Description Section */}
       <div>
         <div className="flex items-center justify-between mb-2">
@@ -459,7 +498,7 @@ export function DetailsTab({ projectId, ticketId, description, history }: Detail
             {record.map((line) => (
               <div key={line.name} className="flex gap-2 py-0.5">
                 <dt className="shrink-0 text-text-muted">{line.name}:</dt>
-                <dd className="break-all text-text-secondary">{line.value}</dd>
+                <dd className="break-all text-text-secondary"><Linkify text={line.value} /></dd>
               </div>
             ))}
           </dl>

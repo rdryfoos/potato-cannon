@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { splitStoryAndRecord } from './card-record'
+import { splitStoryAndRecord, pullRequestLink } from './card-record'
 
 /**
  * Details showed a card's description in the order it is stored, so the first thing
@@ -68,5 +68,33 @@ describe('splitStoryAndRecord', () => {
     // fixed list of names is the alternative that goes stale.
     const { record } = splitStoryAndRecord('Note: this is prose and it lands in the record.')
     expect(record.map((l) => l.name)).toEqual(['Note'])
+  })
+})
+
+/**
+ * Build writes the card's pull request as a `pr:` record line, and the record folds shut.
+ * On CHA-26 the reviewer asked whether Build should put the pull request in the details,
+ * when it already had: the line was there, closed away and printed as plain text.
+ */
+describe('pullRequestLink', () => {
+  const record = (description: string) => splitStoryAndRecord(description).record
+
+  it('reads the pr: line as a link labeled with its number', () => {
+    expect(pullRequestLink(record('pr: https://github.com/rdryfoos/chalkup/pull/106\nThe story.')))
+      .toEqual({ url: 'https://github.com/rdryfoos/chalkup/pull/106', label: 'PR #106' })
+  })
+
+  it('is nothing when the card has no pr: line', () => {
+    expect(pullRequestLink(record('ids: US-5.8.1\nThe story.'))).toBeNull()
+  })
+
+  it('is nothing when the pr: line is not a web address, so no other scheme becomes a link', () => {
+    expect(pullRequestLink(record('pr: #106'))).toBeNull()
+    expect(pullRequestLink(record('pr: javascript:alert(1)'))).toBeNull()
+  })
+
+  it('labels a web address that names no pull number by the address alone', () => {
+    expect(pullRequestLink(record('pr: https://example.test/review/7')))
+      .toEqual({ url: 'https://example.test/review/7', label: 'Pull request' })
   })
 })
